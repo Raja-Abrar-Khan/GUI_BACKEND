@@ -292,6 +292,14 @@ def api_download_file(filename: str):
     return FileResponse(filepath, filename=filename)
 
 
+@app.on_event("startup")
+def startup():
+    try:
+        simulaqron_runner.ensure_simulaqron_running()
+    except Exception as err:
+        print(f"[STARTUP WARNING] Could not auto-start SimulaQron: {err}")
+
+
 @app.on_event("shutdown")
 def shutdown():
     video_call.end()
