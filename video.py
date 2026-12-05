@@ -60,13 +60,26 @@ class Webcam:
         encoded, buffer = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 75])
         return buffer.tobytes() if encoded else None
 
+    def _open_camera(self):
+        """Try preferred camera_index first, then scan 0..3 for a working V4L2 camera."""
+        indices = [self.camera_index] + [i for i in range(4) if i != self.camera_index]
+        for idx in indices:
+            cap = cv2.VideoCapture(idx)
+            if cap.isOpened():
+                ok, _ = cap.read()
+                if ok:
+                    print(f"[WEBCAM] Opened real camera on index {idx}")
+                    return cap
+                cap.release()
+        return None
+
     def _capture(self):
-        camera = cv2.VideoCapture(self.camera_index)
-        has_real_camera = camera.isOpened()
+        camera = self._open_camera()
+        last_retry = time.time()
 
         try:
             while self._running.is_set():
-                if has_real_camera:
+                if camera is not None and camera.isOpened():
                     success, frame = camera.read()
                     if success:
                         encoded, buffer = cv2.imencode(
@@ -75,17 +88,24 @@ class Webcam:
                         if encoded:
                             with self._lock:
                                 self._frame = buffer.tobytes()
+                        continue
                     else:
-                        time.sleep(0.03)
-                else:
-                    # Synthetic quantum test feed fallback
-                    synth_bytes = self._generate_synthetic_frame()
-                    if synth_bytes:
-                        with self._lock:
-                            self._frame = synth_bytes
-                    time.sleep(0.033)  # ~30 FPS
+                        camera.release()
+                        camera = None
+                        last_retry = time.time()
+
+                # Synthetic quantum test feed fallback while retrying camera every 2s
+                if time.time() - last_retry >= 2.0:
+                    camera = self._open_camera()
+                    last_retry = time.time()
+
+                synth_bytes = self._generate_synthetic_frame()
+                if synth_bytes:
+                    with self._lock:
+                        self._frame = synth_bytes
+                time.sleep(0.033)  # ~30 FPS
         finally:
-            if has_real_camera:
+            if camera is not None:
                 camera.release()
 
     def get_frame(self):
