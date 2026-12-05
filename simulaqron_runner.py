@@ -45,6 +45,46 @@ def _get_next_key_id() -> int:
         return 1
 
 
+def save_synced_key(
+    key_id: int,
+    protocol: str,
+    bit_length: int,
+    owner: str,
+    timestamp: str,
+    secret_key_binary: str,
+) -> Dict:
+    """Save or update a BB84 key received from a peer QKD node into local key_database.txt."""
+    if len(secret_key_binary) != 256 or set(secret_key_binary) - {"0", "1"}:
+        raise ValueError("secret_key_binary must be a 256-bit binary string")
+
+    record_line = f"{key_id}\t{protocol}\t{bit_length}\tACTIVE\t{owner}\t{timestamp}\tNEVER\t0\t{secret_key_binary}\n"
+    existing_lines = []
+    if os.path.exists(KEY_DB_FILE):
+        with open(KEY_DB_FILE, "r") as f:
+            existing_lines = [l for l in f if l.strip()]
+
+    replaced = False
+    new_lines = []
+    for line in existing_lines:
+        parts = line.strip().split("\t")
+        try:
+            if int(parts[0]) == key_id:
+                new_lines.append(record_line)
+                replaced = True
+                continue
+        except Exception:
+            pass
+        new_lines.append(line if line.endswith("\n") else line + "\n")
+
+    if not replaced:
+        new_lines.append(record_line)
+
+    with open(KEY_DB_FILE, "w") as f:
+        f.writelines(new_lines)
+
+    return {"status": "SUCCESS", "key_id": key_id, "replaced": replaced}
+
+
 def _find_simulaqron_python() -> Optional[str]:
     """Dynamically finds a Python binary that has the SimulaQron library installed."""
     # 0. Explicit override via environment variable

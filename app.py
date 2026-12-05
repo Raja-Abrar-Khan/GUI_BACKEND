@@ -189,19 +189,78 @@ def api_get_qkd_keys():
 
 
 import simulaqron_runner
+import urllib.request
+import json
+
 
 class SimulaQronRequest(BaseModel):
     num_qubits: int = 100
+    peer_ip: Optional[str] = None
+
+
+class SyncKeyRequest(BaseModel):
+    key_id: int
+    protocol: str = "BB84"
+    bit_length: int = 256
+    owner: str = "Alice-Bob"
+    timestamp: str
+    secret_key_binary: str
+
+
+@app.post("/api/qkd/sync_key")
+def api_sync_key(req: SyncKeyRequest):
+    """Receives a BB84 key from a peer PC so both nodes share the identical Key ID and bits."""
+    try:
+        return simulaqron_runner.save_synced_key(
+            key_id=req.key_id,
+            protocol=req.protocol,
+            bit_length=req.bit_length,
+            owner=req.owner,
+            timestamp=req.timestamp,
+            secret_key_binary=req.secret_key_binary,
+        )
+    except Exception as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
 
 @app.post("/api/qkd/run_simulaqron")
 def api_run_simulaqron(req: Optional[SimulaQronRequest] = None):
-    """Executes live SimulaQron BB84 protocol on demand and deposits real quantum key into QKMS"""
+    """Executes live SimulaQron BB84 protocol on demand, saves key, and syncs to peer_ip if given."""
     qubits = req.num_qubits if req else 100
+    peer_ip = req.peer_ip.strip() if (req and req.peer_ip) else None
     try:
         result = simulaqron_runner.run_live_bb84(num_qubits=qubits)
-        return result
     except Exception as err:
         raise HTTPException(status_code=500, detail=str(err))
+
+    peer_synced = False
+    peer_sync_error = None
+    if peer_ip and peer_ip not in ("127.0.0.1", "localhost", "0.0.0.0") and peer_ip not in get_local_addresses():
+        try:
+            payload = json.dumps({
+                "key_id": result["key_id"],
+                "protocol": result["protocol"],
+                "bit_length": 256,
+                "owner": "Alice-Bob",
+                "timestamp": result["timestamp"],
+                "secret_key_binary": result["secret_key_binary"],
+            }).encode("utf-8")
+            http_req = urllib.request.Request(
+                f"http://{peer_ip}:8000/api/qkd/sync_key",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(http_req, timeout=3.0) as resp:
+                if resp.status == 200:
+                    peer_synced = True
+        except Exception as sync_err:
+            peer_sync_error = str(sync_err)
+
+    result["peer_synced"] = peer_synced
+    if peer_sync_error:
+        result["peer_sync_error"] = peer_sync_error
+    return result
 
 
 @app.get("/api/chat/messages")
