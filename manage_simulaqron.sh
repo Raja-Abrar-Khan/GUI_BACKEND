@@ -90,7 +90,7 @@ case "$ACTION" in
         fi
 
         echo -e "${YELLOW}[INFO] Launching Alice and Bob nodes using $CONFIG_FILE...${NC}"
-        $SIMULAQRON_CMD start --nodes=Alice,Bob --network-config-file "$CONFIG_FILE"
+        (cd "$SCRIPT_DIR/bb84_native" && $SIMULAQRON_CMD start --nodes=Alice,Bob --network-config-file "$CONFIG_FILE")
 
         sleep 2
         echo -e "\n${GREEN}[SUCCESS] SimulaQron is now running! Active nodes:${NC}"

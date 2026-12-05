@@ -279,7 +279,7 @@ def run_live_bb84(num_qubits: int = 100) -> Dict:
             cwd=BB84_DIR,
             capture_output=True,
             text=True,
-            timeout=30.0,
+            timeout=60.0,
         )
     finally:
         try:
