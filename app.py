@@ -4,7 +4,7 @@ import os
 import shutil
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
 from pydantic import BaseModel
 from fastapi.responses import StreamingResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -73,6 +73,7 @@ def read_root():
         "simulaqron": {"alice": alice_ok, "bob": bob_ok},
         "local_addresses": get_local_addresses(),
         "tcp_port": video_call.port,
+        "qkd_session": ACTIVE_QKD_SESSION,
     }
 
 
@@ -193,6 +194,14 @@ import urllib.request
 import json
 
 
+ACTIVE_QKD_SESSION = {
+    "peer_ip": None,
+    "key_id": None,
+    "role": None,
+    "timestamp": None,
+}
+
+
 class SimulaQronRequest(BaseModel):
     num_qubits: int = 100
     peer_ip: Optional[str] = None
@@ -207,11 +216,17 @@ class SyncKeyRequest(BaseModel):
     secret_key_binary: str
 
 
+@app.get("/api/qkd/session")
+def api_get_qkd_session():
+    """Returns the latest BB84 peer session (peer_ip, key_id, role) if established."""
+    return {"status": "SUCCESS", "session": ACTIVE_QKD_SESSION}
+
+
 @app.post("/api/qkd/sync_key")
-def api_sync_key(req: SyncKeyRequest):
+def api_sync_key(req: SyncKeyRequest, request: Request):
     """Receives a BB84 key from a peer PC so both nodes share the identical Key ID and bits."""
     try:
-        return simulaqron_runner.save_synced_key(
+        res = simulaqron_runner.save_synced_key(
             key_id=req.key_id,
             protocol=req.protocol,
             bit_length=req.bit_length,
@@ -219,6 +234,13 @@ def api_sync_key(req: SyncKeyRequest):
             timestamp=req.timestamp,
             secret_key_binary=req.secret_key_binary,
         )
+        ACTIVE_QKD_SESSION.update({
+            "peer_ip": request.client.host if request.client else None,
+            "key_id": req.key_id,
+            "role": "responder",
+            "timestamp": req.timestamp,
+        })
+        return res
     except Exception as err:
         raise HTTPException(status_code=400, detail=str(err))
 
@@ -256,6 +278,13 @@ def api_run_simulaqron(req: Optional[SimulaQronRequest] = None):
                     peer_synced = True
         except Exception as sync_err:
             peer_sync_error = str(sync_err)
+
+    ACTIVE_QKD_SESSION.update({
+        "peer_ip": peer_ip if peer_synced else None,
+        "key_id": result["key_id"],
+        "role": "initiator" if peer_synced else "local",
+        "timestamp": result["timestamp"],
+    })
 
     result["peer_synced"] = peer_synced
     if peer_sync_error:
